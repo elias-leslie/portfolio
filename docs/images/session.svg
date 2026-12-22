@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 590" width="680" height="590" fill="none">
+<title>A terminal session above two layers of network controls</title>
+<defs>
+ <linearGradient id="face" x2=".75" y2="1"><stop stop-color="#227371"/><stop offset=".43" stop-color="#123b3e"/><stop offset=".85" stop-color="#0e262d"/><stop offset="1" stop-color="#237376"/></linearGradient>
+ <linearGradient id="glass" x2="1" y2=".32"><stop stop-color="#47cbb4"/><stop offset=".34" stop-color="#174944"/><stop offset=".7" stop-color="#133532"/><stop offset="1" stop-color="#45948a"/></linearGradient>
+ <linearGradient id="side"><stop stop-color="#428c85"/><stop offset=".04" stop-color="#183d40"/><stop offset=".47" stop-color="#182c32"/><stop offset=".5" stop-color="#53ad9d"/><stop offset=".535" stop-color="#0e2226"/><stop offset=".92" stop-color="#0b2027"/><stop offset="1" stop-color="#3b948c"/></linearGradient>
+ <linearGradient id="edge" x2="1" y2=".15"><stop stop-color="#6fd9ce"/><stop offset=".24" stop-color="#2e726c"/><stop offset=".62" stop-color="#a0fce2"/><stop offset=".92" stop-color="#56b6ac"/><stop offset="1" stop-color="#b2ffef"/></linearGradient>
+ <radialGradient id="wash"><stop stop-color="#54fadc" stop-opacity=".22"/><stop offset="1" stop-color="#28bfae" stop-opacity="0"/></radialGradient>
+ <radialGradient id="fade"><stop stop-color="white"/><stop offset=".56" stop-color="white"/><stop offset="1"/></radialGradient>
+ <mask id="soft"><rect width="680" height="590" fill="url(#fade)"/></mask>
+ <filter id="glow" x="-60%" y="-100%" width="220%" height="300%"><feGaussianBlur stdDeviation="6"/></filter>
+ <filter id="bloom" x="-80%" y="-100%" width="260%" height="300%"><feGaussianBlur stdDeviation="2.3"/></filter>
+ <pattern id="grid" width="56" height="30" patternUnits="userSpaceOnUse"><path d="M0 0 56 30M0 30 56 0" stroke="#70e3ce" opacity=".26" stroke-width=".65"/><circle cx="28" cy="15" r="1.1" fill="#8ed4c9" opacity=".53"/></pattern>
+ <pattern id="dots" width="14" height="8" patternUnits="userSpaceOnUse"><path stroke="#83eed1" stroke-width="1.8" stroke-linecap="round" d="M0 0h.01M7 4h.01"/></pattern>
+ <pattern id="ridge" width="4" height="2" patternUnits="userSpaceOnUse"><path d="M1 0v2" stroke="#92ebe1" stroke-opacity=".19"/></pattern>
+ <path id="tile" d="M-167-8-16-89Q0-97 16-89L167-8Q182 0 167 8L16 89Q0 97-16 89L-167 8Q-182 0-167-8Z"/>
+ <path id="rim" d="M-174.5 0v20q0 4 7.5 8l151 81q16 8 32 0l151-81q7.5-4 7.5-8V0L0 85Z"/>
+ <path id="front" d="M-174 0q0 4 7 8l151 81q16 8 32 0l151-81q7-4 7-8"/>
+ <g id="layer">
+  <use href="#rim" fill="url(#side)" stroke="#4f918e"/>
+  <use href="#rim" fill="url(#ridge)"/>
+  <use href="#front" y="14" stroke="#67fcd0" stroke-width="7" filter="url(#glow)"/>
+  <use href="#front" y="14" stroke="#76ffd7" stroke-width="2"/>
+  <use href="#front" y="17" stroke="#1d6552" stroke-width="1"/>
+  <use href="#tile" fill="url(#face)" stroke="url(#edge)" stroke-width="1.4"/>
+  <use href="#tile" fill="url(#grid)" opacity=".8"/>
+  <use href="#tile" transform="scale(.88)" stroke="#72eed1" stroke-dasharray="2 5" opacity=".72"/>
+  <path d="M-149 14l20 10m4 2 3 2m4 2 2 1" stroke="#96ffe7" stroke-linecap="round" stroke-width="2"/>
+ </g>
+ <g id="pulse">
+  <circle r="9" fill="#5dffcb" filter="url(#glow)" opacity=".85"/>
+  <circle r="4" fill="#cbffef"/><circle r="8" stroke="#60ebcc" opacity=".6"/>
+ </g>
+ <g id="node">
+  <ellipse rx="43" ry="23" stroke="#67baa9" stroke-opacity=".5" stroke-dasharray="2 4"/>
+  <ellipse rx="32" ry="17" fill="#123233" stroke="#4ba091"/>
+  <ellipse rx="19" ry="10" fill="#5affbd" filter="url(#glow)"/>
+  <path d="M-16-22 0-31 16-22V-5L0 4-16-5Z" fill="url(#side)" stroke="url(#edge)"/>
+  <path d="M-16-22 0-13 16-22 0-31Z" fill="#7be6c9" stroke="#a7ffde"/><path d="M0-13V4" stroke="#86cdbd"/>
+ </g>
+</defs>
+<g mask="url(#soft)">
+ <rect y="25" width="680" height="560" fill="url(#grid)" opacity=".55"/>
+ <ellipse cx="346" cy="298" rx="337" ry="266" fill="url(#wash)"/>
+ <g stroke="#80dacf" stroke-opacity=".46">
+  <ellipse cx="341" cy="316" rx="305" ry="163" stroke-dasharray="2 8"/>
+  <ellipse cx="341" cy="316" rx="282" ry="151"/>
+  <path d="m-20 252 340 182 381-204M60 44l536 288 102-55M-20 164l352 190 340-182M80 502l246-133 325 175"/>
+ </g>
+</g>
+<g stroke="#5bd9bc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+ <path d="m112 209 83 44v44l78 41M394 234l119-64v-31l33-18M471 330l70 38 77-41M111 422l75-40h53l46-25M438 410l80 43 63-34"/>
+ <path d="m124 218 64 34v56l72 39M487 347l54 29 70-38M134 415l55-29h51l46-24" opacity=".5"/>
+</g>
+<use href="#node" x="112" y="209"/><use href="#node" x="546" y="121"/><use href="#node" x="583" y="416"/><use href="#node" x="106" y="423"/>
+<g opacity=".82"><use href="#pulse" x="513" y="170"/><use href="#pulse" x="187" y="382"/><use href="#pulse" x="542" y="368"/><use href="#pulse" x="195" y="253"/></g>
+<g transform="translate(341 331)">
+ <use href="#tile" transform="translate(0 76) scale(1.07)" fill="#000" filter="url(#glow)" opacity=".55"/>
+ <use href="#tile" transform="translate(0 64) scale(1.06)" stroke="#69ecca" stroke-opacity=".56" stroke-dasharray="3 6"/>
+ <use href="#layer"/>
+ <use href="#layer" y="-64"/>
+ <use href="#layer" y="-128"/>
+ <use href="#tile" y="-128" fill="url(#glass)" opacity=".66"/>
+ <use href="#tile" y="-128" fill="url(#dots)" opacity=".25"/>
+ <use href="#tile" transform="translate(0 -128) scale(.71)" stroke="#82f0d7"/>
+ <use href="#tile" transform="translate(0 -128) scale(.67)" fill="#0b2629" stroke="#346e67"/>
+ <g transform="matrix(1 .535 -1 .535 0 -128)" stroke-linejoin="round" stroke-linecap="round" stroke-width="7">
+  <path d="M-34-18-14 2-34 22M-1 22h33" stroke="#20ffc3" filter="url(#glow)"/>
+  <path d="M-34-18-14 2-34 22M-1 22h33" stroke="#adffe4"/>
+ </g>
+ <g stroke="#8dfce0" stroke-dasharray="3 6" opacity=".76">
+  <path d="M-148-109v114m296-114v114M0-32V83"/>
+ </g>
+ <use href="#pulse" y="-34"/><use href="#pulse" y="30"/><use href="#pulse" y="94"/>
+</g>
+<g stroke="#92cfc0" stroke-width="1" opacity=".83">
+ <path d="M250 134V89l-35-19h-80M465 288l82-44h81M313 449v43l-40 21H149"/>
+</g>
+<g fill="#c1e6dd" font-family="monospace" font-size="13" letter-spacing="2">
+ <text x="135" y="58">AICO</text><text x="550" y="232">TETHER</text><text x="149" y="501">OMINULL</text>
+</g>
+<g fill="#bef6e4"><circle cx="250" cy="134" r="3"/><circle cx="465" cy="288" r="3"/><circle cx="313" cy="449" r="3"/></g>
+</svg>

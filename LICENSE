@@ -1,8 +1,10 @@
 Copyright (c) 2026 Elias Leslie
 
-Site code in this repository (the GitHub Pages configuration in
-docs/_config.yml and the template in docs/_includes/) is licensed under
-the MIT License (below).
+Original site code in this repository is licensed under the MIT License
+below. The Ominull console in docs/console/ has separate terms. See
+docs/console/LICENSE.txt, docs/console/NOTICE.txt and the included vendor
+licenses. The fonts under docs/fonts/ and docs/console/fonts/ are covered
+by the corresponding licenses in those directories.
 
 Portfolio content (the written project descriptions, images, diagrams,
 icons, and social-preview cards) is (c) 2026 Elias Leslie, all rights

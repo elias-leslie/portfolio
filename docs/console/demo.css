@@ -1,0 +1,20 @@
+.demo-nav {
+  height: 44px;
+  background: #0a1215;
+  color: #f0f5f2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 clamp(10px, 2vw, 28px);
+  font: 500 14px/1.15 var(--f-sans);
+  border-bottom: 1px solid #294648;
+}
+.demo-nav a { color: #88efd1; padding: 10px 0; text-decoration: none; }
+.demo-nav a:hover { text-decoration: underline; }
+.demo-nav span { color: #b2c2c5; }
+.demo-nav strong { font-weight: 600; }
+.app { height: calc(100% - 44px); }
+@media (max-width: 410px) {
+  .demo-nav { font-size: 12px; }
+}
