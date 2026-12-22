@@ -15,6 +15,8 @@ I built an incident response practice as CISO at a managed service provider serv
 
 The [guided simulation](https://elias-leslie.github.io/portfolio/#demo) lets you compare a session rule with isolating the host. The [read-only console](https://elias-leslie.github.io/portfolio/console/?demo=true#/traffic) uses the real Ominull interface with invented fleet data. Neither connects to a running fleet.
 
+For a quick investigation, [filter for AI sessions](https://elias-leslie.github.io/portfolio/console/?demo=true#/traffic?mark=agent) and open **Log cleanup**. The detail panel ties the destination to the program, session and policy verdict. For a look at the data model, the [storage benchmark](https://github.com/elias-leslie/ominull/blob/main/docs/PRODUCTION_READINESS.md#performance-evidence) shows how a day of synthetic listener activity went from 49.27 MiB to 1.14 MiB while retaining all 92,160 observations.
+
 ## Earlier engineering work
 
 | Project | Design question |
@@ -27,4 +29,4 @@ The [guided simulation](https://elias-leslie.github.io/portfolio/#demo) lets you
 
 ## About this site
 
-GitHub Pages serves the static site from `docs/`. The console is a reproducible export from a pinned public revision of Ominull. With that repository checked out next to this one, run `python3 scripts/export-console.py` to regenerate it. See the [license](LICENSE) for the separate terms covering the site, console and fonts.
+GitHub Pages serves the static site from `docs/`. The console is a reproducible export from a pinned public revision of Ominull. With Python 3.12+ and that repository checked out next to this one, run `python3 scripts/export-console.py` to regenerate it. See the [license](LICENSE) for the separate terms covering the site, console and fonts.

@@ -10,7 +10,7 @@ const steps = [
   {
     app: "Aico", scope: "Phone · Needs you", state: ["Needs review", "Running"],
     prompt: "Review an unfamiliar destination", heading: "A request needs you",
-    copy: "Tether kept both sessions running. The log review wants to use an unfamiliar service. Look at the network evidence before deciding.",
+    copy: "Aico’s companion app, Tether, shows both sessions on your phone. The log review wants to use an unfamiliar service. Look at the network evidence before deciding.",
     action: "Inspect traffic"
   },
   {

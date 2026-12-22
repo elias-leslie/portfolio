@@ -17,4 +17,5 @@
 .app { height: calc(100% - 44px); }
 @media (max-width: 410px) {
   .demo-nav { font-size: 12px; }
+  .demo-nav .wide { display: none; }
 }

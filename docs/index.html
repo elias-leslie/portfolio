@@ -66,11 +66,11 @@
           <div class="links"><a href="#demo">Try the demo <svg class="ico"><use href="#next"/></svg></a><a href="https://github.com/elias-leslie/aico">Repository <svg class="ico"><use href="#up"/></svg></a><a href="https://github.com/elias-leslie/aico/blob/main/docs/INCIDENT-2026-07-PROCESS-ESCAPES.md">Process incident report <svg class="ico"><use href="#up"/></svg></a></div>
         </article>
         <article>
-          <a class="screen" href="console/index.html?demo=true#/traffic" aria-label="Explore the Ominull synthetic fleet"><img src="images/ominull-console-demo.png" alt="Ominull’s asset inventory for a synthetic fleet" width="1600" height="900" loading="lazy"></a>
+          <a class="screen" href="console/index.html?demo=true#/traffic" aria-label="Explore the Ominull synthetic fleet"><img src="images/ominull-console-demo.png" alt="An Ominull traffic investigation with the Log cleanup session selected and its policy result visible" width="1600" height="900" loading="lazy"></a>
           <p class="label">Endpoint security · Go, C &amp; SQLite</p>
           <h3>Ominull</h3>
-          <p>When an endpoint calls out, I want to know which process made the connection and what a response would disrupt. Ominull brings that evidence and the response controls together.</p>
-          <div class="links"><a href="console/index.html?demo=true#/traffic">Explore the console <svg class="ico"><use href="#next"/></svg></a><a href="https://github.com/elias-leslie/ominull">Repository <svg class="ico"><use href="#up"/></svg></a></div>
+          <p>I built Ominull to trace connections back to a process or AI session. On a simulated busy server, I cut a day of storage from 49.27 MiB to 1.14 MiB while keeping all 92,160 observations.</p>
+          <div class="links"><a href="console/index.html?demo=true#/traffic">Explore the console <svg class="ico"><use href="#next"/></svg></a><a href="https://github.com/elias-leslie/ominull">Repository <svg class="ico"><use href="#up"/></svg></a><a href="https://github.com/elias-leslie/ominull/blob/main/docs/PRODUCTION_READINESS.md#performance-evidence">Storage benchmark <svg class="ico"><use href="#up"/></svg></a></div>
         </article>
       </div>
     </section>
@@ -88,7 +88,11 @@
         </div>
         <noscript>This walkthrough needs JavaScript. Read the linked lab notes for the full experiment.</noscript>
       </div>
-      <details class="note"><summary>What I verified in the lab</summary><p>On a Linux lab VM, a network rule blocked one Codex session from reaching a destination. A second session and an unrelated process could still reach it. Blocking is restricted to lab machines and depends on each session having its own process group under systemd. This helps manage cooperating agents. A hostile process could evade attribution.</p><a class="inline" href="https://github.com/elias-leslie/ominull/blob/main/docs/AGENT_EGRESS.md">Read the test conditions and limitations ↗</a></details>
+      <div class="trace">
+        <div><h3>Follow a connection in Ominull</h3><p>In the sample fleet, open the <strong>Log cleanup</strong> row. See which program reached <strong>paste.example.net</strong> and how the agent rule would treat it.</p></div>
+        <a class="text-link" href="console/index.html?demo=true#/traffic?mark=agent">Inspect session traffic <svg class="ico"><use href="#next"/></svg></a>
+      </div>
+      <details class="note"><summary>What I verified in the lab</summary><p>On a Linux lab VM, a network rule blocked one Codex session from reaching a destination. A second session and an unrelated process could still reach it. Blocking is restricted to lab machines and depends on each session having a dedicated Linux control group. This helps manage cooperating agents. A hostile process could evade attribution.</p><a class="inline" href="https://github.com/elias-leslie/ominull/blob/main/docs/AGENT_EGRESS.md">Read the test conditions and limitations ↗</a></details>
     </section>
     <section class="section" id="engineering" aria-labelledby="systems-title">
       <p class="eyebrow">More engineering</p>

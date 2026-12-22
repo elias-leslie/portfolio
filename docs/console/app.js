@@ -18,7 +18,7 @@
 (function () {
   "use strict";
 
-  var HUB_VERSION = "1.8.123";
+  var HUB_VERSION = "1.8.124";
   var OPERATOR = "Demo visitor";
   var ROLE = "auditor";
   var IS_ADMIN = false;
@@ -70,6 +70,21 @@
   function capped(n, page) { return n >= page ? String(page) + "+" : String(n); }
 
   function h(tag, props) {
+    if (tag === "a" && props && props.href && props.href !== "#" && !String(props.href).startsWith("blob:")) {
+      props = Object.assign({}, props);
+      delete props.href;
+      delete props.target;
+      delete props.rel;
+      delete props.title;
+      if (props.cls === "btn") {
+        tag = "button";
+        props.type = "button";
+        props.disabled = true;
+        props.title = "Available on a connected hub";
+      } else {
+        tag = "span";
+      }
+    }
     var el = document.createElement(tag);
     if (props) {
       for (var k in props) {
@@ -83,9 +98,6 @@
              refused by the browser and the value silently never applies. Custom
              properties set through the CSSOM are not an inline style. */
           for (var cp in v) el.style.setProperty(cp, v[cp]);
-        }
-        else if (k === "href" && v !== "#" && !String(v).startsWith("blob:")) {
-          el.hidden = true;
         }
         else if (k === "on") {
           for (var ev in v) el.addEventListener(ev, v[ev]);
@@ -550,7 +562,8 @@
   var pendingReads = {};
   var resourcePaint = 0;
   function request(path, method, body) {
-    return demoResponse(path, method, body);
+    if (method && method !== "GET") return Promise.reject(new Error("The sample fleet is read-only."));
+    return demoResponse(path);
   }
 
   function arrayOf(v) {
@@ -921,13 +934,34 @@
     return { hours: hours, start: end - hours * 3600000, end: end, scale: Math.min(1, hours / 24) };
   }
 
+  function demoEpIP(id) {
+    var ep = arrayOf(DEMO_CACHE && DEMO_CACHE["/api/v1/endpoints"]).filter(function (e) { return e.id === id; })[0];
+    return (ep && ep.ip) || "";
+  }
+  function demoFlowUser(c) {
+    return /\\/.test(c.process_path || "") ? "CORP\\analyst" : "www-data";
+  }
+
   function demoTrafficConversations(q) {
     var w = demoTrafficWindow(q);
     var needle = (q.get("q") || "").toLowerCase();
     var mark = q.get("mark") || "", dir = q.get("dir") || "";
     var limit = Number(q.get("limit")) || 300;
+    var policy = (demoTuning().tuning || {}).agent_egress_policy || {};
+    var egressMode = policy.mode === "enforce" ? "enforce" : "observe";
+    var blockEps = arrayOf(policy.block_endpoints);
     var counts = { all: 0, flagged: 0, open: 0, "new": 0, blocked: 0, out: 0, "in": 0, agent: 0, policy: 0 };
     var totals = {};
+    var fProc = (q.get("process") || "").toLowerCase();
+    var fDomain = (q.get("domain") || "").toLowerCase();
+    var fCountry = (q.get("country") || "").toUpperCase();
+    var fProto = (q.get("protocol") || "").toUpperCase();
+    var fDir = (q.get("direction") || "").toUpperCase();
+    var fAction = (q.get("action") || "").toUpperCase();
+    var fUser = q.get("user") || q.get("user_identity") || "";
+    var fHash = q.get("hash") || q.get("executable_sha256") || "";
+    var fAttr = q.get("attribution") || q.get("attribution_status") || "";
+    var fMeasured = q.get("measured_only") === "true" || q.get("measured_only") === "1";
     var rows = demoTrafficRows().filter(function (r) { return r.last_min <= w.hours * 60; }).map(function (r) {
       var first = Math.min(r.first_min, w.hours * 60);
       var c = Object.assign({}, r, {
@@ -939,17 +973,38 @@
       });
       c.measured_flows = r.measured_flows ? c.flows : 0;
       c.blocked = Math.min(c.flows, r.blocked);
-      ["bytes_in", "bytes_out"].forEach(function (k) { c[k] = Math.round(r[k] * Math.max(w.scale, first / 1440)); });
-      if (c.sessions) c.sessions = c.sessions.map(function (p) { return Object.assign({}, p, { flows: c.flows, measured_flows: c.measured_flows, bytes_in: c.bytes_in, bytes_out: c.bytes_out }); });
+      ["bytes_in", "bytes_out"].forEach(function (k) { c[k] = c.measured_flows ? Math.round(r[k] * Math.max(w.scale, first / 1440)) : 0; });
+      if (c.verdict) {
+        var live = c.verdict.action === "block" ? (egressMode === "enforce" && blockEps.indexOf(c.endpoint_id) >= 0) : egressMode === "enforce";
+        c.verdict = Object.assign({}, c.verdict, { live: live });
+      }
+      if (c.sessions) c.sessions = c.sessions.map(function (p) {
+        var pv = p.verdict ? Object.assign({}, p.verdict, { live: p.verdict.action === "block" ? (egressMode === "enforce" && blockEps.indexOf(c.endpoint_id) >= 0) : egressMode === "enforce" }) : null;
+        return Object.assign({}, p, { flows: c.flows, measured_flows: c.measured_flows, bytes_in: c.bytes_in, bytes_out: c.bytes_out, verdict: pv });
+      });
       delete c.first_min; delete c.last_min;
       return c;
     }).filter(function (c) {
       if (q.get("endpoint_id") && c.endpoint_id !== q.get("endpoint_id")) return false;
+      if (q.get("src_ip") && demoEpIP(c.endpoint_id) !== q.get("src_ip")) return false;
       if (q.get("dst_ip") && c.peer_ip !== q.get("dst_ip")) return false;
       if (q.get("port") && String(c.port) !== q.get("port")) return false;
+      if (fProc && c.process.toLowerCase() !== fProc && c.process_path.toLowerCase() !== fProc && c.process_path.toLowerCase().indexOf("/" + fProc) < 0 && c.process_path.toLowerCase().indexOf("\\" + fProc) < 0) return false;
+      if (fDomain && String(c.peer_name || "").toLowerCase().indexOf(fDomain) < 0) return false;
+      if (fCountry && String(c.country || "").toUpperCase() !== fCountry) return false;
+      if (fProto && String(c.proto) !== fProto && String(c.protocol || "").toUpperCase() !== fProto) return false;
+      if (fDir && ((fDir === "IN" || fDir === "INBOUND") ? c.direction !== "in" : c.direction !== "out")) return false;
+      if (fAction && (fAction === "BLOCK" ? !c.blocked : c.flows <= c.blocked)) return false;
+      if (fUser && demoFlowUser(c) !== fUser) return false;
+      if (fHash) return false;
+      if (fAttr && fAttr !== "authoritative") return false;
+      if (fMeasured && !c.measured_flows) return false;
       arrayOf(c.sessions).forEach(function (p) { totals[p.key] = totals[p.key] || { key: p.key, tool: p.tool, name: p.name, project: p.project, rows: 0, flows: 0, bytes_out: 0 }; totals[p.key].rows++; totals[p.key].flows += p.flows; totals[p.key].bytes_out += p.bytes_out; });
       if (q.get("session") && !arrayOf(c.sessions).some(function (p) { return p.key === q.get("session"); })) return false;
-      return !needle || [c.endpoint_id, c.hostname, c.process, c.process_path, c.peer_ip, c.peer_name, c.peer_host, c.country, String(c.port)].some(function (v) { return String(v || "").toLowerCase().indexOf(needle) >= 0; });
+      if (!needle) return true;
+      var hay = [c.endpoint_id, c.hostname, c.process, c.process_path, c.peer_ip, c.peer_name, c.peer_host, c.country, String(c.port), c.runtime];
+      arrayOf(c.sessions).forEach(function (p) { hay.push(p.key, p.name, p.tool); });
+      return hay.some(function (v) { return String(v || "").toLowerCase().indexOf(needle) >= 0; });
     });
     var by = { volume: function (a, b) { return b.bytes_in + b.bytes_out - a.bytes_in - a.bytes_out; }, recent: function (a, b) { return Date.parse(b.last_seen) - Date.parse(a.last_seen); }, flows: function (a, b) { return b.flows - a.flows; } }[q.get("sort")];
     if (by) rows.sort(by);
@@ -978,17 +1033,20 @@
       as_of: new Date(w.end).toISOString(), window_start: new Date(w.start).toISOString(), window_end: new Date(w.end).toISOString(),
       retained_from: new Date(w.end - 14 * 86400000).toISOString(), latest_flow: new Date(w.end - 60000).toISOString(),
       new_known: true, profiles_from: new Date(w.end - 60 * 86400000).toISOString(),
-      counts: counts, matching: matching, matching_flows: picked.reduce(function (t, c) { return t + c.flows; }, 0),
-      matching_bytes_in: picked.reduce(function (t, c) { return t + c.bytes_in; }, 0), matching_bytes_out: picked.reduce(function (t, c) { return t + c.bytes_out; }, 0),
+      counts: counts, matching: matching,
+      matching_flows: picked.reduce(function (t, c) { return t + c.flows; }, 0),
+      matching_measured_flows: picked.reduce(function (t, c) { return t + c.measured_flows; }, 0),
+      matching_bytes_in: picked.reduce(function (t, c) { return t + c.bytes_in; }, 0),
+      matching_bytes_out: picked.reduce(function (t, c) { return t + c.bytes_out; }, 0),
       truncated: matching > shown.length, conversations: shown,
-      sessions: Object.keys(totals).map(function (k) { return totals[k]; }), egress_mode: "observe"
+      sessions: Object.keys(totals).map(function (k) { return totals[k]; }), egress_mode: egressMode
     };
   }
 
   function demoTrafficOverview(q) {
     var w = demoTrafficWindow(q);
     var scope = new URLSearchParams({ range: q.get("range") || "1h" });
-    ["endpoint_id", "dst_ip", "port"].forEach(function (k) { if (q.get(k)) scope.set(k, q.get(k)); });
+    TRAFFIC_SCOPE.concat(["measured_only"]).forEach(function (k) { if (q.get(k)) scope.set(k, q.get(k)); });
     var conv = demoTrafficConversations(scope).conversations;
     var stepMin = { 0.25: 0.5, 1: 1, 6: 5, 24: 15, 168: 120, 720: 1440 }[w.hours] || 1;
     var n = Math.round(w.hours * 60 / stepMin) + 1;
@@ -1046,12 +1104,12 @@
         var out = c.direction === "out";
         flows.push({
           id: String(9000 + ci * 10 + i), tenant_id: "corp-default", timestamp: new Date(at).toISOString(), endpoint_id: c.endpoint_id, hostname: c.hostname,
-          layer: /\\/.test(c.process_path) ? "wfp-ale" : "linux-socket-v1", action: i < c.blocked ? "BLOCK" : "PERMIT", direction: "OUTBOUND",
+          layer: /\\/.test(c.process_path) ? "wfp-ale" : "linux-socket-v1", action: i < c.blocked ? "BLOCK" : "PERMIT", direction: out ? "OUTBOUND" : "INBOUND",
           protocol: c.protocol === "UDP" ? 17 : 6, proto_name: c.protocol,
           src_ip: local, src_port: out ? 49152 + ci * 7 + i : c.port, dst_ip: c.peer_ip, dst_port: out ? c.port : 50100 + i,
           process_path: c.process_path, process_name: c.process, domain: c.peer_name, country: c.country,
-          bytes_in: Math.round(c.bytes_in / c.flows), bytes_out: Math.round(c.bytes_out / c.flows), is_anomalous: false,
-          user_identity: /\\/.test(c.process_path) ? "CORP\\analyst" : "www-data", attribution_status: "exact"
+          bytes_in: c.measured_flows ? Math.round(c.bytes_in / c.flows) : 0, bytes_out: c.measured_flows ? Math.round(c.bytes_out / c.flows) : 0, is_anomalous: false,
+          user_identity: demoFlowUser(c), attribution_status: "authoritative"
         });
       }
     });
@@ -1075,20 +1133,36 @@
     var nodes = g.nodes.map(function (n) {
       var s = seg(n.ip), ep = epFor(n.ip);
       var out = Object.assign({}, n, { network_id: s[0], network_label: s[1], address_scope: s[2], estate_member: s[2] === "private" });
-      if (ep) out.endpoint_id = ep.endpoint_id;
+      if (ep) out.endpoint_id = ep.id;
       return out;
     });
-    var procs = { 88: "C:\\Windows\\System32\\lsass.exe", 135: "C:\\Windows\\System32\\svchost.exe", 389: "C:\\Windows\\System32\\lsass.exe",
-      443: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", 445: "System", 5432: "/usr/lib/postgresql/16/bin/postgres" };
+    function edgeProcess(ep, e) {
+      if (e.verdict === "blocked" && e.target === "198.51.100.22") return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+      var isLinux = !!(ep && (/linux|debian|ubuntu/i.test(ep.os || "") || /^linux-/.test(ep.id || "")));
+      if (isLinux) {
+        if (e.port === 5432) return "/usr/lib/postgresql/16/bin/postgres";
+        if (e.port === 445) return "/usr/sbin/mount.cifs";
+        if (ep && ep.id === "linux-prod-api-02" && e.port === 443) return "/usr/bin/node";
+        if (e.port === 443) return "/usr/bin/curl";
+        return "/usr/bin/curl";
+      }
+      var winProcs = { 88: "C:\\Windows\\System32\\lsass.exe", 135: "C:\\Windows\\System32\\svchost.exe", 389: "C:\\Windows\\System32\\lsass.exe",
+        443: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", 445: "C:\\Windows\\System32\\svchost.exe" };
+      return winProcs[e.port] || "";
+    }
     /* The hub names edge protocols in upper case (TCP, UDP), as the Protocol filter expects. */
     var edges = g.edges.map(function (e) {
       var proto = String(e.protocol || "").toUpperCase();
-      return Object.assign({}, e, { protocol: proto, measured_flows: e.flow_count, ports: [{ port: e.port, protocol: proto, flow_count: e.flow_count, total_bytes: e.total_bytes, measured_flows: e.flow_count, verdict: e.verdict }] });
+      var ports = arrayOf(e.ports).length
+        ? arrayOf(e.ports).map(function (p) { return Object.assign({}, p, { protocol: String(p.protocol || proto).toUpperCase() }); })
+        : [{ port: e.port, protocol: proto, flow_count: e.flow_count, total_bytes: e.total_bytes, measured_flows: e.flow_count, verdict: e.verdict }];
+      return Object.assign({}, e, { protocol: proto, measured_flows: e.flow_count, ports: ports });
     });
     var conversations = g.edges.map(function (e) {
       var ep = epFor(e.source), external = seg(e.target)[2] === "public";
-      return { source: e.source, target: e.target, endpoint_id: ep ? ep.endpoint_id : "", process: procs[e.port] || "",
-        domain: external ? "cdn.example.invalid" : "", domain_source: external ? "dns" : "", protocol: 6, port: e.port,
+      var domain = e.verdict === "blocked" && e.target === "198.51.100.22" ? "xj829vbnpqlmz019.xyz" : (external ? "cdn.example.invalid" : "");
+      return { source: e.source, target: e.target, endpoint_id: ep ? ep.id : "", process: edgeProcess(ep, e),
+        domain: domain, domain_source: domain ? "dns" : "", protocol: 6, port: e.port,
         action: e.verdict === "blocked" ? "blocked" : "allowed", flow_count: e.flow_count, total_bytes: e.total_bytes,
         first_seen: e.last_seen, last_seen: e.last_seen };
     });
@@ -1371,6 +1445,8 @@
     return { default: demoWindowView(demoFleetWindow(), src, ""), endpoints: eps };
   }
   var DEMO_PKG_NOTES = {
+    "windows-security-baseline": "Checks remote desktop, stored logon credentials, admin accounts and how far the Security log reaches back.",
+    "linux-security-baseline": "Checks SSH, accounts, the firewall and how far the logs reach back.",
     "windows-audit": "Checks BitLocker, Defender, firewall, update age, free disk space, TPM and Secure Boot without changing anything.",
     "windows-cleanup": "Deletes old temp files, crash dumps, error reports and update caches, then compacts the component store.",
     "windows-debloat": "Removes a listed set of bundled extras and stops sponsored apps from installing for new users.",
@@ -1394,7 +1470,7 @@
     }
     var defs = [
       ["windows-security-baseline", "Security baseline", "security", "safe", "daily", []],
-      ["linux-security-baseline", "Security baseline", "security", "safe", "daily", []],
+      ["linux-security-baseline", "Security baseline", "security", "safe", "daily", [], undefined, "linux"],
       ["windows-audit", "Standards check", "maintenance", "safe", "daily", [["min_free_percent", "int", "15", 1, 90, "Free disk below this percent is a failure."], ["max_update_age_days", "int", "14", 1, 120, "Days since the last update before it fails."]]],
       ["windows-cleanup", "Cleanup", "maintenance", "safe", "weekly", [["age_days", "int", "14", 1, 365, "Delete temp files older than this many days."], ["compact_store", "bool", "true", null, null, "Compact the component store after cleaning."]]],
       ["windows-debloat", "Remove bundled apps", "maintenance", "careful", "weekly", [["apps", "list", "Microsoft.BingNews,*CandyCrush*", null, null, "Apps to remove."]]],
@@ -1441,10 +1517,6 @@
 
     return new Promise(function (resolve, reject) {
       setTimeout(function () {
-        if (method && method !== "GET") {
-          try { resolve(demoMutate(base, body, path, method)); } catch (e) { reject(e); }
-          return;
-        }
         if (base === "/api/v1/endpoints/cert-renewal") {
           resolve({ certificates: state.assets.filter(function (a) { return a.endpoint; }).map(function (a) {
             return { endpoint_id: a.endpoint.id, proof: a.agentProof, fresh: a.online, seen_at: a.proofAt,
@@ -1472,12 +1544,34 @@
         if (base === "/api/v1/maintenance/catalog") { resolve(JSON.parse(JSON.stringify(DEMO_CATALOG))); return; }
         if (base === "/api/v1/maintenance/playbooks") { resolve(demoPlaybooks()); return; }
         if (base === "/api/v1/maintenance/decisions") { resolve(demoDecisions()); return; }
-        /* Host-scoped reads (the asset view) answer for that host only, in
-           the hub's paged shape, so the view's counts and lists agree. */
+        /* Demo alerts answer in the hub's paged envelope shape so total and
+           fleet unacknowledged_total always follow the active filters. */
         var q = new URLSearchParams(path.split("?")[1] || "");
-        if (base === "/api/v1/anomalies" && q.get("endpoint_id")) {
-          var mine = arrayOf(DEMO_CACHE[base]).filter(function (a) { return a.endpoint_id === q.get("endpoint_id") && (!q.get("unacknowledged_only") || !a.acknowledged); });
-          resolve({ alerts: mine, total: mine.length, unacknowledged_total: arrayOf(DEMO_CACHE["/api/v1/anomalies"]).filter(function (a) { return !a.acknowledged; }).length });
+        if (base === "/api/v1/anomalies") {
+          var allAlerts = arrayOf(DEMO_CACHE[base]);
+          var heldMode = q.get("held") || "";
+          var epFilter = q.get("endpoint_id") || "";
+          var assetFilter = q.get("asset_id") || "";
+          var sevFilter = (q.get("severity") || "").toUpperCase();
+          var typeFilter = q.get("type") || "";
+          var searchFilter = (q.get("search") || "").toLowerCase();
+          var unackOnly = q.get("unacknowledged_only") === "true";
+          var assetEp = "";
+          if (assetFilter) {
+            var matchedAsset = arrayOf(DEMO_CACHE["/api/v1/assets"]).filter(function (x) { return x.id === assetFilter; })[0];
+            assetEp = (matchedAsset && matchedAsset.agent_endpoint_id) || "";
+          }
+          var mine = heldMode ? [] : allAlerts.filter(function (a) {
+            if (epFilter && a.endpoint_id !== epFilter) return false;
+            if (assetFilter && (!assetEp || a.endpoint_id !== assetEp)) return false;
+            if (unackOnly && a.acknowledged) return false;
+            if (sevFilter && String(a.severity || "").toUpperCase() !== sevFilter) return false;
+            if (typeFilter && a.anomaly_type !== typeFilter) return false;
+            if (searchFilter && ![a.hostname, a.endpoint_id, a.process_path, a.dst_ip, a.title, a.description, a.anomaly_type].some(function (v) { return String(v || "").toLowerCase().indexOf(searchFilter) >= 0; })) return false;
+            return true;
+          });
+          var unackScope = assetFilter ? mine.filter(function (a) { return !a.acknowledged; }).length : allAlerts.filter(function (a) { return !a.acknowledged; }).length;
+          resolve({ alerts: mine, total: mine.length, unacknowledged_total: unackScope, held_total: 0, hunt_total: 0 });
           return;
         }
         if (base === "/api/v1/traffic/conversations") { resolve(demoTrafficConversations(q)); return; }
@@ -1606,287 +1700,6 @@
       ]
     };
   }
-
-  /* Demo writes mutate the fixture so an isolate or an acknowledge visibly
-     lands, the same way it would against a live hub. */
-  /* The demo installer is a real-shaped script with a demonstrably fake code,
-     so the copy and download buttons can be exercised without minting a live
-     enrollment profile. */
-  function demoInstaller(body) {
-    var plat = body.platform || "linux";
-    var host = "https://hub.demo.invalid:9443";
-    var spec = {
-      linux: {
-        file: "ominull-install.sh",
-        one: "curl -fsSL '" + host + "/bootstrap.sh' | sudo bash",
-        script: "#!/bin/bash\n# Ominull Linux installer (demo mode - installs nothing)\n"
-          + "curl -fsSL '" + host + "/bootstrap.sh' | sudo bash\n"
-      },
-      windows: {
-        file: "ominull-install.ps1",
-        one: "iwr -UseBasicParsing '" + host + "/bootstrap.ps1' | iex",
-        script: "# Ominull Windows PowerShell installer (demo mode - installs nothing)\n"
-          + "$HubURL = '" + host + "'\nWrite-Host 'Demo only'\n"
-      }
-    }[plat] || {};
-    var out = {
-      platform: plat,
-      filename: spec.file,
-      script: spec.script,
-      profile_id: "enr_demo",
-      expires_in: body.kind === "deployment" ? "until revoked" : "30 minutes",
-      note: "Demo mode: nothing was minted and this script will not enroll anything."
-    };
-    out.enrollment_code = "one-demo-code";
-    if (body.one_liner) { out.one_liner = spec.one; out.one_liner_expires_in = "30 minutes"; }
-    return out;
-  }
-
-  function demoMutate(base, body, path, method) {
-    var eps = DEMO_CACHE["/api/v1/endpoints"];
-    var setIso = function (id, on) {
-      eps.forEach(function (e) { if (e.id === id) e.is_isolated = on; });
-      DEMO_CACHE["/api/v1/hierarchy"] = demoRebuildHierarchy();
-    };
-    /* Remote screen in the demo: the session and the launch code are made up;
-       the viewer link goes nowhere without the native viewer installed. */
-    if (base === "/api/v1/screen/sessions" && method === "POST") return { session_id: "demo-screen-" + (++demoScreenSeq).toString(16).padStart(6, "0"), mode: body.mode, kind: "screen" };
-    if (base === "/api/v1/screen/sessions/launch") return { code: "demo-launch-code-not-valid", expires_in: 60 };
-    if (base === "/api/v1/screen/sessions" && method === "DELETE") return { status: "closed" };
-    if (base === "/api/v1/terminal/limits") {
-      var before = JSON.stringify(DEMO_TERMINAL_LIMITS.limits);
-      if (body.reset) { DEMO_TERMINAL_LIMITS.limits = Object.assign({}, DEMO_TERMINAL_LIMITS.defaults); DEMO_TERMINAL_LIMITS.saved = false; }
-      ["max_duration_seconds", "idle_timeout_seconds", "max_per_endpoint", "max_per_tenant"].forEach(function (k) {
-        if (body[k] !== undefined) { DEMO_TERMINAL_LIMITS.limits[k] = body[k]; DEMO_TERMINAL_LIMITS.saved = true; }
-      });
-      return Object.assign(demoTerminalLimits(), { changed: JSON.stringify(DEMO_TERMINAL_LIMITS.limits) !== before || !!body.reset });
-    }
-    if (base === "/api/v1/maintenance/run") {
-      var mm = /-maintenance-mode$/.test((body.packages || [])[0] || "");
-      (body.endpoint_ids || []).forEach(function (id) {
-        if (!mm) return;
-        if (body.mode === "enforce") DEMO_MAINT_MODE[id] = { until: Date.now() + demoMaintMode(id, "windows").hours * 3600000 };
-        else if (body.mode === "revert") delete DEMO_MAINT_MODE[id];
-      });
-      return { jobs: (body.endpoint_ids || []).map(function (id) { return { endpoint_id: id, package: (body.packages || [])[0], job_id: "demo-job-" + Date.now() }; }) };
-    }
-    if (base === "/api/v1/maintenance/decisions") {
-      var dd = demoDecisions(), hit = dd.open.filter(function (x) { return x.key === body.key; })[0];
-      if (!hit) return { answered: null };
-      DEMO_DECISIONS.open = DEMO_DECISIONS.open.filter(function (x) { return x.key !== body.key; });
-      DEMO_DECISIONS.answered.unshift(Object.assign({}, hit, { answer: body.answer, reason: body.reason || "", by: "demo", at: new Date().toISOString(), answers: null }));
-      return { answered: DEMO_DECISIONS.answered[0] };
-    }
-    if (base === "/api/v1/maintenance/playbooks") {
-      demoPlaybooks();
-      var pid = method === "DELETE" ? decodeURIComponent((path.split("id=")[1] || "").split("&")[0]) : body.playbook.id;
-      DEMO_PLAYBOOKS.playbooks = DEMO_PLAYBOOKS.playbooks.filter(function (b) { return b.id !== pid; });
-      if (method !== "DELETE") DEMO_PLAYBOOKS.playbooks.push(body.playbook);
-      DEMO_PLAYBOOKS.playbooks.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
-      return demoPlaybooks();
-    }
-    if (base === "/api/v1/maintenance/playbooks/run") {
-      demoPlaybooks();
-      var book = DEMO_PLAYBOOKS.playbooks.filter(function (b) { return b.id === body.playbook_id; })[0];
-      var labels = arrayOf(book && book.steps).map(function (st) { return st.package + " (" + st.mode + ")"; });
-      if (book && book.maintenance_mode) labels = ["windows-maintenance-mode (enforce)"].concat(labels, ["windows-maintenance-mode (revert)"]);
-      var hs = {};
-      (body.endpoint_ids || []).forEach(function (id) { hs[id] = labels.map(function (l, i) { return i === 0 ? { state: "started", job_id: "demo-job-" + Date.now() } : { state: "pending" }; }); });
-      var run = { id: "demo-run-" + Date.now(), playbook_id: body.playbook_id, name: book ? book.name : body.playbook_id, requester: "admin",
-        started: new Date().toISOString(), deadline: new Date(Date.now() + 2 * 3600000).toISOString(), done: false, steps: labels, hosts: hs };
-      DEMO_PLAYBOOKS.runs.unshift(run);
-      return { run: run };
-    }
-    if (base === "/api/v1/maintenance/catalog") {
-      var drop = method === "DELETE" ? decodeURIComponent((path.split("id=")[1] || "").split("&")[0]) : body.entry.id;
-      DEMO_CATALOG.entries = DEMO_CATALOG.entries.filter(function (e) { return e.id !== drop; });
-      if (method !== "DELETE") DEMO_CATALOG.entries.push(body.entry);
-      DEMO_CATALOG.entries.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
-      DEMO_CATALOG.saved = true;
-      return Object.assign(JSON.parse(JSON.stringify(DEMO_CATALOG)), { changed: true });
-    }
-    if (base === "/api/v1/remote-access/settings") {
-      var rep_ = body.endpoint_id || "";
-      var was = !!demoRemoteOff()[rep_];
-      if (body.off) demoRemoteOff()[rep_] = true; else delete demoRemoteOff()[rep_];
-      return { endpoint_id: rep_, off: !!body.off, changed: was !== !!body.off, sessions_closed: 0 };
-    }
-    if (base === "/api/v1/maintenance/windows") {
-      var wst = demoWindowState();
-      var wep = body.endpoint_id || decodeURIComponent((path.split("endpoint_id=")[1] || "").split("&")[0]);
-      if (body.reset) {
-        if (wep) delete wst.endpoints[wep]; else wst.fleet = null;
-      } else {
-        var nw = { ranges: arrayOf(body.ranges).slice(0, 4), clock: body.clock === "utc" ? "utc" : "machine" };
-        if (wep) wst.endpoints[wep] = nw; else wst.fleet = nw;
-      }
-      return Object.assign(demoWindows(wep ? "?endpoint_id=" + encodeURIComponent(wep) : ""), { changed: true });
-    }
-    if (base === "/api/v1/endpoints/retire") {
-      demoEndpoint(body.endpoint_id).status = "retired";
-      DEMO_CACHE["/api/v1/assets"] = arrayOf(DEMO_CACHE["/api/v1/assets"]).filter(function (a) { return a.agent_endpoint_id !== body.endpoint_id; });
-      return { endpoint_id: body.endpoint_id, status: "retired" };
-    }
-    if (base === "/api/v1/endpoints/monitor-only" || base === "/api/v1/endpoints/allow-isolation") {
-      var held = demoEndpoint(body.endpoint_id), holding = base === "/api/v1/endpoints/monitor-only";
-      if (holding && held.is_isolated) throw demoRefusal(409, "the machine is isolated; setting monitor only would release the isolation without the owner");
-      if (!holding && body.revision !== (held.response_profile_rev || 0)) throw demoRefusal(409, "name the setting's current revision");
-      held.monitor_only = holding;
-      held.response_profile_rev = (held.response_profile_rev || 0) + 1;
-      if (holding) DEMO_PROFILES[body.endpoint_id] = "monitor";
-      return { endpoint_id: body.endpoint_id, monitor_only: holding, response_profile_rev: held.response_profile_rev };
-    }
-    if (base === "/api/v1/endpoints/capabilities") {
-      if (demoEndpoint(body.endpoint_id).monitor_only && body.profile !== "monitor" && body.profile !== "monitor-scripts") {
-        DEMO_PROFILES[body.endpoint_id] = "monitor";
-        return { endpoint_id: body.endpoint_id, profile: "monitor", still_monitor_only: "lift monitor-only with allow-isolation first" };
-      }
-      DEMO_PROFILES[body.endpoint_id] = body.profile;
-      return { endpoint_id: body.endpoint_id, profile: body.profile };
-    }
-    if (base === "/api/v1/topology/networks") {
-      arrayOf(body).forEach(function (n, i) {
-        if (!/^[0-9a-fA-F:.]+\/\d{1,3}$/.test(n.cidr || "")) throw demoRefusal(400, "network " + (i + 1) + " requires an explicit unicast IPv4 or IPv6 prefix");
-      });
-      DEMO_NETWORKS = arrayOf(body);
-      return DEMO_NETWORKS.slice();
-    }
-    if (base === "/api/v1/assets/correct") {
-      var fixed = arrayOf(DEMO_CACHE["/api/v1/assets"]).filter(function (a) { return a.id === body.asset_id; })[0];
-      if (!fixed) throw demoRefusal(404, "no such asset");
-      fixed.claims = arrayOf(fixed.claims).filter(function (c) { return !(c.field === body.field && c.source === "operator"); });
-      /* As the hub does: the winning claim is the asset's value. */
-      if (!body.withdraw) {
-        fixed.claims.forEach(function (c) { if (c.field === body.field) c.winner = false; });
-        fixed.claims.push({ field: body.field, source: "operator", value: body.value, confidence: 1, winner: true, rationale: body.reason });
-        fixed[body.field] = body.value;
-      } else {
-        var rest = fixed.claims.filter(function (c) { return c.field === body.field; })
-          .sort(function (x, y) { return (Number(y.confidence) || 0) - (Number(x.confidence) || 0); })[0];
-        fixed.claims.forEach(function (c) { if (c.field === body.field) c.winner = c === rest; });
-        fixed[body.field] = rest ? rest.value : "";
-      }
-      return fixed;
-    }
-    if (base === "/api/v1/posture/attest") {
-      DEMO_ATTEST = body.state === "clear" ? null : { state: body.state, note: body.note };
-      return { control: body.control, state: body.state };
-    }
-    if (base === "/api/v1/maintenance/settings") {
-      demoMaintSettings("");
-      if (body.accept_risk) {
-        DEMO_ACCEPTED[body.endpoint_id + "|" + body.accept_risk] = body.accepted ? { reason: body.reason || "" } : false;
-        return demoMaintSettings("?endpoint_id=" + body.endpoint_id);
-      }
-      var key = (body.package || "@" + body.category) + "|" + (body.endpoint_id || "");
-      var row = body.reset ? {} : (DEMO_MAINT_ROWS[key] || {});
-      ["enabled", "mode", "interval", "reason", "expires_at"].forEach(function (k) { if (body[k] !== undefined) { if (body[k] === null) delete row[k]; else row[k] = body[k]; } });
-      Object.keys(body.params || {}).forEach(function (k) { row.params = row.params || {}; if (body.params[k] === null) delete row.params[k]; else row.params[k] = body.params[k]; });
-      DEMO_MAINT_ROWS[key] = row;
-      return demoMaintSettings(body.endpoint_id ? "?endpoint_id=" + body.endpoint_id : "");
-    }
-    if (base === "/api/v1/scanner/scan") {
-      var sid = "scan-" + Date.now();
-      DEMO_JOBS[sid] = { started: Date.now(), subnet: (body && body.subnet) || "10.0.4.0/24", profile: (body && body.profile) || "standard" };
-      return { scan_id: sid, status: "started" };
-    }
-    if (base === "/api/v1/enrolment/script") return demoInstaller(body || {});
-    if (base === "/api/v1/detection/tuning") {
-      if (body) DEMO_TUNING = body;
-      else DEMO_TUNING = null;
-      return demoTuning();
-    }
-    if (base === "/api/v1/endpoints/isolate" || base === "/api/v1/endpoints/unisolate") {
-      var on = base === "/api/v1/endpoints/isolate";
-      setIso(body.endpoint_id, on);
-      return { status: on ? "isolated" : "unisolated", endpoint_id: body.endpoint_id };
-    }
-    if (base === "/api/v1/endpoints/isolate-bulk" || base === "/api/v1/endpoints/unisolate-bulk") {
-      var isolate = base === "/api/v1/endpoints/isolate-bulk";
-      var targets = arrayOf(body && body.ids);
-      targets.forEach(function (id) { setIso(id, isolate); });
-      return { status: isolate ? "isolated" : "unisolated", affected_endpoints: targets.length };
-    }
-    if (base === "/api/v1/detection/expected/mark") {
-      var marked = (DEMO_CACHE["/api/v1/anomalies"] || []).filter(function (a) { return a.id === (body && body.id); })[0];
-      DEMO_CACHE["/api/v1/anomalies"] = DEMO_CACHE["/api/v1/anomalies"].filter(function (a) { return a.id !== (body && body.id); });
-      var demoProc = marked && marked.process_path
-        ? marked.process_path.split("\\").pop().split("/").pop().toLowerCase()
-        : "process";
-      return { rule: { id: "marked-" + demoProc, name: demoProc + " to a named network" }, added: true, acknowledged: body && body.id };
-    }
-    if (base === "/api/v1/detection/expected" && method === "DELETE") {
-      var wanted = new URLSearchParams(path.split("?")[1] || "").get("id");
-      DEMO_CACHE["/api/v1/detection/expected"].rules = DEMO_CACHE["/api/v1/detection/expected"].rules.filter(function (r) { return r.id !== wanted; });
-      return { status: "ok" };
-    }
-    if (base === "/api/v1/anomalies/resolve") {
-      DEMO_CACHE["/api/v1/anomalies"].forEach(function (a) {
-        if (arrayOf(body && body.ids).indexOf(a.id) >= 0) {
-          a.acknowledged = true;
-          a.resolution = { verdict: body.verdict || "", reason: body.reason || "", by: "demo", method: "operator", resolved_at: new Date().toISOString() };
-        }
-      });
-      return { resolved: arrayOf(body && body.ids).length };
-    }
-    if (base === "/api/v1/anomalies/acknowledge") {
-      DEMO_CACHE["/api/v1/anomalies"] = DEMO_CACHE["/api/v1/anomalies"].filter(function (a) { return a.id !== (body && body.id); });
-      return { status: "acknowledged" };
-    }
-    if (base === "/api/v1/mesh/quarantine") {
-      DEMO_CACHE["/api/v1/mesh/quarantined"].push({
-        id: "mq-" + Date.now(), target_ip: body && body.target_ip, target_mac: "", subnet: "10.0.4.0/24",
-        reason: (body && body.reason) || "Operator action", active: true, created_at: new Date().toISOString()
-      });
-      return { status: "quarantined" };
-    }
-    if (base === "/api/v1/mesh/unquarantine") {
-      DEMO_CACHE["/api/v1/mesh/quarantined"] = DEMO_CACHE["/api/v1/mesh/quarantined"].filter(function (p) { return p.target_ip !== (body && body.target_ip); });
-      return { status: "unquarantined" };
-    }
-    if (base === "/api/v1/baseline/policies") {
-      var saved = DEMO_CACHE["/api/v1/baseline/policies"];
-      var incoming = body || {};
-      if (!incoming.id) incoming.id = "bp-" + Date.now();
-      saved.policies = saved.policies.filter(function (pl) { return pl.id !== incoming.id; }).concat([incoming]);
-      return { status: "saved", policy: incoming };
-    }
-    if (base === "/api/v1/baseline/policies/delete") {
-      var held = DEMO_CACHE["/api/v1/baseline/policies"];
-      held.policies = held.policies.filter(function (pl) { return pl.id !== (body && body.id); });
-      return { status: "deleted" };
-    }
-    if (base === "/api/v1/baseline/propose") {
-      var info = demoBaselineFor("/api/v1/baseline/endpoint?endpoint_id=" + encodeURIComponent((body && body.endpoint_id) || ""));
-      return {
-        endpoint_id: body && body.endpoint_id,
-        rules: arrayOf(info.resolution.observed).map(function (o) { return { service: o.service, destination: o.destination }; }),
-        observed: info.resolution.observed,
-        suggested_name: "Baseline for " + (body && body.endpoint_id)
-      };
-    }
-    if (base === "/api/v1/agents/update") {
-      return { desired_version: "1.1.0", scheduled: [
-        { endpoint_id: "linux-prod-db-01", hostname: "prod-db-01", from: "1.0.0", to: "1.1.0" },
-        { endpoint_id: "win11-fin-11", hostname: "corp-win11-fin", from: "1.0.0", to: "1.1.0" }
-      ], unsupported: [] };
-    }
-    return { status: "ok" };
-  }
-
-  function demoRebuildHierarchy() {
-    var eps = DEMO_CACHE["/api/v1/endpoints"];
-    return DEMO_CACHE["/api/v1/hierarchy"].map(function (c) {
-      var locs = c.locations.map(function (l) {
-        var mine = eps.filter(function (e) { return e.location_id === l.location.id; });
-        return { location: l.location, endpoints: mine, total_endpoints: mine.length, isolated_count: mine.filter(function (e) { return e.is_isolated; }).length };
-      });
-      var all = eps.filter(function (e) { return e.tenant_id === c.tenant.id; });
-      return { tenant: c.tenant, locations: locs, total_endpoints: all.length, isolated_count: all.filter(function (e) { return e.is_isolated; }).length };
-    });
-  }
-
-  /* ---------------------------------------------------------------- toast */
 
   function toast(message, tone) {
     var box = $("toasts");
@@ -2439,7 +2252,7 @@
         why: asset.endpoint.update_capability === "deb" ? "Linux agents update with scripts/update-linux-agents.sh"
           : isOutdated ? "Queue upgrade to v" + targetVer : "Already running latest v" + targetVer }));
 
-      menu.appendChild(menuItem("Rescan this host", "i-refresh", "r", function () { rescan(asset); }));
+      menu.appendChild(menuItem("Rescan this host", "i-refresh", "r", function () { rescan(asset); }, { disabled: READ_ONLY }));
 
       menu.appendChild(h("div", { cls: "sep" }));
       menu.appendChild(h("div", { cls: "lbl", text: "Containment" }));
@@ -2450,9 +2263,9 @@
       }
 
       if (asset.meshed) {
-        menu.appendChild(menuItem("Release from peer mesh", "i-unlock", null, function () { setMesh(asset, false); }));
+        menu.appendChild(menuItem("Release from peer mesh", "i-unlock", null, function () { setMesh(asset, false); }, { disabled: READ_ONLY }));
       } else {
-        menu.appendChild(menuItem("Quarantine via peer mesh", "i-lock", null, function () { setMesh(asset, true); }, { danger: true }));
+        menu.appendChild(menuItem("Quarantine via peer mesh", "i-lock", null, function () { setMesh(asset, true); }, { danger: true, disabled: READ_ONLY }));
       }
 
       menu.appendChild(h("div", { cls: "sep" }));
@@ -2466,31 +2279,32 @@
         var elapsedLabel = elapsed ? " \u00b7 " + ago(elapsed) : "";
         menu.appendChild(menuItem(
           "Reattach terminal (" + String(liveShell.program || "shell").split(/[\\/]/).pop() + elapsedLabel + ")",
-          "i-terminal", null, function () { reattachTerminal(liveShell); }));
+          "i-terminal", null, function () { reattachTerminal(liveShell); }, { disabled: READ_ONLY }));
       });
       menu.appendChild(menuItem("Open a terminal\u2026", "i-terminal", null, function () {
         launchTerminalShell(asset);
-      }, { disabled: liveShells.length >= TERM_ENDPOINT_CAP, why: liveShells.length >= TERM_ENDPOINT_CAP ? TERM_ENDPOINT_CAP + " terminals already open on this host" : "Opens a terminal on this machine" }));
+      }, { disabled: READ_ONLY || liveShells.length >= TERM_ENDPOINT_CAP, why: READ_ONLY ? "Read-only access" : liveShells.length >= TERM_ENDPOINT_CAP ? TERM_ENDPOINT_CAP + " terminals already open on this host" : "Opens a terminal on this machine" }));
       liveShells.forEach(function (liveShell) {
         menu.appendChild(menuItem("End terminal (" + String(liveShell.program || "shell").split(/[\\/]/).pop() + ", " + String(liveShell.session_id).slice(0, 6) + ")", "i-close", null, function () {
           terminateTerminalSession(liveShell, asset.name || asset.ip);
-        }, { danger: true }));
+        }, { danger: true, disabled: READ_ONLY }));
       });
       if (screenCapable(asset.endpoint)) {
         menu.appendChild(menuItem("Remote screen\u2026", "i-external", null, function () {
           launchRemoteScreen(asset);
-        }, { why: "Opens the OmniNull screen viewer" }));
+        }, { disabled: READ_ONLY, why: READ_ONLY ? "Read-only access" : "Opens the OmniNull screen viewer" }));
       }
       menu.appendChild(menuItem("Collect Forensics\u2026", "i-search", null, function () {
         launchForensicsSheet(asset);
-      }));
+      }, { disabled: READ_ONLY, why: READ_ONLY ? "Read-only access" : undefined }));
       menu.appendChild(h("div", { cls: "sep" }));
       menu.appendChild(menuItem("Retire…", "i-close", null, function () { openRetireSheet(asset); }, { danger: true, disabled: !IS_ADMIN || READ_ONLY,
         why: "Takes this machine out of the fleet. Its telemetry and history stay" }));
     } else {
       // ----------------- Unassigned / Discovered asset menu
       menu.appendChild(h("div", { cls: "lbl", text: "Unmanaged Asset (" + (asset.ip || asset.name) + ")" }));
-      menu.appendChild(menuItem("Install Ominull agent", "i-download", "d", function () { installAgent(asset); }));
+      menu.appendChild(menuItem("Open full view", "i-external", "\u21b5", function () { openRoute(asset.key); }));
+      menu.appendChild(menuItem("Install Ominull agent", "i-download", "d", function () { installAgent(asset); }, { disabled: READ_ONLY }));
       menu.appendChild(menuItem("Show in topology", "i-topology", "g t", function () {
         state.topoSelected = asset.ip;
         go("topology");
@@ -2499,17 +2313,17 @@
 
       menu.appendChild(h("div", { cls: "sep" }));
       menu.appendChild(h("div", { cls: "lbl", text: "Discovery" }));
-      menu.appendChild(menuItem("Rescan this host", "i-refresh", "r", function () { rescan(asset); }));
+      menu.appendChild(menuItem("Rescan this host", "i-refresh", "r", function () { rescan(asset); }, { disabled: READ_ONLY }));
       menu.appendChild(menuItem("Correct fingerprint\u2026", "i-tag", null, function () { correctFingerprint(asset); },
-        { disabled: !asset.scan, why: "Needs a scan result to correct" }));
+        { disabled: READ_ONLY || !asset.scan, why: READ_ONLY ? "Read-only access" : "Needs a scan result to correct" }));
 
       menu.appendChild(h("div", { cls: "sep" }));
       menu.appendChild(h("div", { cls: "lbl", text: "Containment" }));
       if (asset.meshed) {
-        menu.appendChild(menuItem("Release from peer mesh", "i-unlock", null, function () { setMesh(asset, false); }));
+        menu.appendChild(menuItem("Release from peer mesh", "i-unlock", null, function () { setMesh(asset, false); }, { disabled: READ_ONLY }));
       } else {
         menu.appendChild(menuItem("Quarantine via peer mesh", "i-lock", null, function () { setMesh(asset, true); },
-          { danger: true, disabled: !asset.ip, why: "Needs an IP address" }));
+          { danger: true, disabled: READ_ONLY || !asset.ip, why: READ_ONLY ? "Read-only access" : "Needs an IP address" }));
       }
     }
 
@@ -4828,15 +4642,24 @@
         h("span", { cls: "drawer-kv-label", text: "Attribution Status" }),
         processAttributionBadge(item.attribution_status))
     ];
+    function filterTrafficFromFlow(patch) {
+      closeSheet();
+      if (state.section === "traffic" && !routeEl) {
+        trafficFilterPatch(Object.assign({}, patch, { limit: 0 }));
+        return;
+      }
+      state.trafficFilter = Object.assign({ range: (state.trafficFilter && state.trafficFilter.range) || "24h" }, patch);
+      state.trafficConversations = null;
+      state.trafficOverview = null;
+      state.trafficError = "";
+      go("traffic");
+    }
+
     if (item.executable_sha256) {
       binRows.push(h("div", { cls: "drawer-kv-row" },
         h("span", { cls: "drawer-kv-label", text: "Executable SHA-256" }),
         processHashBadge(item.executable_sha256, function (hsh) {
-          closeSheet();
-          state.section = "traffic";
-          state.trafficFilter = state.trafficFilter || {};
-          state.trafficFilter.hash = hsh;
-          refresh();
+          filterTrafficFromFlow({ hash: hsh });
         })));
     }
     var binGroup = h("div", { cls: "drawer-kv-group" }, binRows);
@@ -4856,11 +4679,7 @@
         cls: "btn btn-primary", type: "button", text: "Filter Fleet by Hash",
         on: {
           click: function () {
-            closeSheet();
-            state.section = "traffic";
-            state.trafficFilter = state.trafficFilter || {};
-            state.trafficFilter.hash = item.executable_sha256;
-            refresh();
+            filterTrafficFromFlow({ hash: item.executable_sha256 });
           }
         }
       }));
@@ -4870,26 +4689,18 @@
         cls: "btn", type: "button", text: "Filter by User (" + item.user_identity + ")",
         on: {
           click: function () {
-            closeSheet();
-            state.section = "traffic";
-            state.trafficFilter = state.trafficFilter || {};
-            state.trafficFilter.user = item.user_identity;
-            refresh();
+            filterTrafficFromFlow({ user: item.user_identity });
           }
         }
       }));
     }
     if (item.process_name || item.process_path) {
-      var procName = item.process_name || (item.process_path ? item.process_path.split("/").pop() : "");
+      var procName = item.process_name || (item.process_path ? item.process_path.split(/[\\/]/).pop() : "");
       actions.push(h("button", {
         cls: "btn", type: "button", text: "Filter by Process (" + procName + ")",
         on: {
           click: function () {
-            closeSheet();
-            state.section = "traffic";
-            state.trafficFilter = state.trafficFilter || {};
-            state.trafficFilter.process = procName;
-            refresh();
+            filterTrafficFromFlow({ process: procName });
           }
         }
       }));
@@ -5782,7 +5593,8 @@
           h("span", { cls: "dim", text: p.reason || "" }),
           stamp(parseTime(p.created_at)),
           h("button", {
-            cls: "mini", type: "button", text: "Release",
+            cls: "mini", type: "button", text: "Release", disabled: READ_ONLY,
+            title: READ_ONLY ? "Read-only access" : undefined,
             on: {
               click: function () {
                 request("/api/v1/mesh/unquarantine", "POST", { target_ip: p.target_ip })
@@ -5806,7 +5618,8 @@
         "Traffic that matches a rule is not reported by the behavioural detectors it names. Threat-list matches, sensitive ports, sweeps and resolver bypass still raise. Remove one to close it; an expired rule matches nothing and is renewed by saving it with a new expiry."),
       card("Threat indicators \u00b7 " + capped(state.iocs.length, IOC_PAGE), iocs, [
         h("button", {
-          cls: "btn", type: "button", text: "Sync feeds",
+          cls: "btn", type: "button", text: "Sync feeds", disabled: READ_ONLY,
+          title: READ_ONLY ? "Read-only access" : undefined,
           on: {
             click: function () {
               request("/api/v1/threatintel/sync", "POST")
@@ -6212,6 +6025,8 @@
             cls: "btn mini",
             type: "button",
             text: "Run",
+            disabled: READ_ONLY,
+            title: READ_ONLY ? "Read-only access" : undefined,
             on: {
               click: function () {
                 openScriptRunSheet(sc);
@@ -6232,6 +6047,8 @@
             cls: "btn mini", "data-danger": "true",
             type: "button",
             text: "Retire",
+            disabled: READ_ONLY,
+            title: READ_ONLY ? "Read-only access" : undefined,
             on: {
               click: function () {
                 retireScriptConfirm(sc);
@@ -6247,6 +6064,8 @@
         cls: "btn btn-primary",
         type: "button",
         text: "New script",
+        disabled: READ_ONLY,
+        title: READ_ONLY ? "Read-only access" : undefined,
         on: {
           click: function () {
             openCreateScriptSheet();
@@ -6281,6 +6100,8 @@
             cls: "btn mini", "data-danger": "true",
             type: "button",
             text: "Cancel",
+            disabled: READ_ONLY,
+            title: READ_ONLY ? "Read-only access" : undefined,
             on: {
               click: function () {
                 cancelScriptScheduleConfirm(sched.id);
@@ -7424,6 +7245,8 @@
       cls: "btn btn-primary",
       type: "button",
       text: "Collect Forensics\u2026",
+      disabled: READ_ONLY,
+      title: READ_ONLY ? "Read-only access" : undefined,
       on: { click: openLaunchForensicsPicker }
     });
 
@@ -7448,12 +7271,12 @@
         h("span", {}, h("b", { text: String(snap.epss_count || 0) }), " EPSS Scores"),
         h("span", { cls: "dim-3" }, "Activated " + (snap.activated_at ? new Date(snap.activated_at).toLocaleDateString() : "recently")),
         h("span", { cls: "fill" }),
-        h("button", { cls: "btn mini", type: "button", text: "Sync Feeds…", on: { click: openSyncFeedModal } })
+        h("button", { cls: "btn mini", type: "button", text: "Sync Feeds…", disabled: READ_ONLY, title: READ_ONLY ? "Read-only access" : undefined, on: { click: openSyncFeedModal } })
       ] : [
         chip("warn", "No Active Feed Snapshot"),
         h("span", { cls: "dim-3", text: "Vulnerability correlation requires active NVD 2.0 / CISA KEV feeds." }),
         h("span", { cls: "fill" }),
-        h("button", { cls: "btn mini btn-primary", type: "button", text: "Sync Feeds…", on: { click: openSyncFeedModal } })
+        h("button", { cls: "btn mini btn-primary", type: "button", text: "Sync Feeds…", disabled: READ_ONLY, title: READ_ONLY ? "Read-only access" : undefined, on: { click: openSyncFeedModal } })
       ]
     );
 
@@ -9816,7 +9639,7 @@
         alerts.map(function (a) { return alertCardNode(a, true); }),
         h("div", {}, h("button", {cls: "btn", type: "button", text: "View host alerts", on: {click: function () { state.alertsFilter = {page:1, limit:50, endpoint_id:ep ? ep.id : "", asset_id:ep ? "" : asset.assetId, unacknowledged_only:true}; go("alerts"); }}}))), null, true);
     flowCard.appendChild(h("div", { cls: "card-body uf uf-wrap uf-g3" },
-      h("button", {cls: "btn", type: "button", text: "View host traffic", on: {click: function () { state.trafficFilter = ep ? {range:"24h", endpoint_id:ep.id} : {range:"24h", src_ip:asset.ip}; go("traffic"); }}}),
+      h("button", {cls: "btn", type: "button", text: "View host traffic", on: {click: function () { state.trafficFilter = ep ? {range:"24h", endpoint_id:ep.id} : {range:"24h", src_ip:asset.ip}; state.trafficConversations = null; state.trafficOverview = null; state.trafficError = ""; go("traffic"); }}}),
       h("span", {cls: "dim-2 u-t2", role: "status", text: hostScope.flowsError ? "Recent flows unavailable: " + hostScope.flowsError : hostScope.flowsLoading ? "Loading host flows…" : "Latest 25 source flows in 24 hours · " + scopeTotal(hostScope.flows, "flows") + " matching"})));
 
     /* The asset view in tabs, by what the owner came to do. Each tab is a
@@ -10468,9 +10291,13 @@
       }
       if (state.query) sub += " \u00b7 \u201c" + state.query + "\u201d";
     } else if (state.section === "alerts") {
+      var af = state.alertsFilter || {};
+      var filtered = !!(af.endpoint_id || af.asset_id || af.severity || af.type || af.search || af.held || af.hunt);
       var unack = state.unackAlertsTotal !== undefined ? state.unackAlertsTotal : state.anomalies.filter(function (a) { return !a.acknowledged; }).length;
       var total = state.alertsData ? state.alertsData.total : state.anomalies.length;
-      sub = "/ " + total + " total \u00b7 " + unack + " open";
+      sub = filtered
+        ? "/ " + total + " matching \u00b7 " + unack + " open in fleet"
+        : "/ " + total + " total \u00b7 " + unack + " open";
     } else if (state.section === "topology") {
       sub = "/ " + state.topoWindow + " window";
     } else if (state.demo) {
@@ -10800,6 +10627,7 @@
           state.huntAlertsTotal = Number(d.hunt_total) || 0;
         } else {
           var page = arrayOf(d);
+          state.alertsData = null;
           state.anomalies = page;
           state.unackAlertsTotal = page.filter(function (a) { return !a.acknowledged; }).length;
         }
@@ -11004,7 +10832,7 @@
   /* ------------------------------------------------------------------ init */
 
   function init() {
-    if (location.protocol === "file:") document.querySelector(".demo-nav a").setAttribute("href", "../index.html#work");
+    if (!location.hash) location.hash = "/traffic";
     applyTheme(readStore("ominull.theme", DEFAULT_THEME), false);
 
     $("omni-kbd").textContent = MOD_LABEL;
